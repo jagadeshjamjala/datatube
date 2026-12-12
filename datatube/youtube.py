@@ -115,6 +115,7 @@ def _video_row(item: dict) -> dict:
         "comments": _int(stats.get("commentCount")),
         "thumbnail_url": thumb.get("url"),
         "embeddable": item.get("status", {}).get("embeddable"),
+        "unavailable_since": None,  # YouTube returned it, so it's available (again)
         "fetched_at": _now(),
     }
 
@@ -147,33 +148,49 @@ def _playlist_video_ids(yt: YouTube, playlist_id: str, limit: int) -> list[str]:
     return ids[:limit]
 
 
-def fetch_videos(con, yt: YouTube, video_ids: list[str]) -> int:
-    """videos.list in batches of 50, upserting what comes back. Returns rows stored."""
-    stored = 0
+def fetch_videos(con, yt: YouTube, video_ids: list[str]) -> set[str]:
+    """videos.list in batches of 50, upserting what comes back. IDs YouTube no longer returns
+    (deleted or private) are marked unavailable. Returns the IDs stored."""
+    stored = set()
     for i in range(0, len(video_ids), BATCH):
-        data = yt.get("videos", part="snippet,contentDetails,statistics,status", id=",".join(video_ids[i:i + BATCH]))
-        stored += upsert(con, "videos", [_video_row(item) for item in data.get("items", [])])
+        batch = video_ids[i:i + BATCH]
+        data = yt.get("videos", part="snippet,contentDetails,statistics,status", id=",".join(batch))
+        rows = [_video_row(item) for item in data.get("items", [])]
+        upsert(con, "videos", rows)
+        stored |= {r["video_id"] for r in rows}
+        gone = [v for v in batch if v not in stored]
+        if gone:
+            con.execute("UPDATE videos SET unavailable_since = ? WHERE list_contains(?, video_id) AND unavailable_since IS NULL",
+                        [_now(), gone])
     return stored
 
 
 def ingest(con, yt: YouTube, channels: list[dict], refresh: bool = False) -> dict:
     """Fetch each resolved channel's uploads. Skips stored videos unless refresh."""
-    playlists = dict(con.execute("SELECT lower(handle), uploads_playlist FROM channels").fetchall())
+    resolved = {h: (p, c) for h, p, c in con.execute("SELECT lower(handle), uploads_playlist, channel_id FROM channels").fetchall()}
     known = {v for (v,) in con.execute("SELECT video_id FROM videos").fetchall()}
-    stats = {"added": 0, "refreshed": 0, "failed_channels": []}
+    stats = {"added": 0, "refreshed": 0, "unavailable": 0, "failed_channels": []}
     for cfg in channels:
-        playlist = playlists.get(cfg["handle"].lower())
-        if not playlist:
+        if cfg["handle"].lower() not in resolved:
             continue  # not resolved yet
+        playlist, channel_id = resolved[cfg["handle"].lower()]
         try:
             ids = _playlist_video_ids(yt, playlist, cfg["max_videos"])
             new = [v for v in ids if v not in known]
-            fetch_videos(con, yt, ids if refresh else new)
+            if refresh:  # also re-check stored videos missing from the playlist: deleted ones leave it
+                stored = [v for (v,) in con.execute("SELECT video_id FROM videos WHERE channel_id = ?", [channel_id]).fetchall()]
+                wanted = list(dict.fromkeys(ids + stored))
+            else:
+                wanted = new
+            got = fetch_videos(con, yt, wanted)
         except YouTubeError as e:
             # One broken channel shouldn't stop the run; a re-run picks up where it left off.
             stats["failed_channels"].append(f"{cfg['handle']}: {e}")
             continue
-        stats["added"] += len(new)
-        stats["refreshed"] += len(ids) - len(new) if refresh else 0
-        known.update(ids)
+        # Count what was stored, not what was requested.
+        added = len(got & set(new))
+        stats["added"] += added
+        stats["refreshed"] += len(got) - added
+        stats["unavailable"] += len(wanted) - len(got)
+        known.update(got)
     return stats

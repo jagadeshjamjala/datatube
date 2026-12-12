@@ -31,6 +31,8 @@ class FakeSession:
     def __init__(self, script=None):
         self.calls = []
         self.script = list(script or [])  # optional canned responses/exceptions, used first
+        self.deleted = set()  # gone from the playlist and from videos.list
+        self.no_details = set()  # still listed, but videos.list returns nothing (e.g. just deleted)
 
     def get(self, url, params, timeout):
         endpoint = url.rsplit("/", 1)[1]
@@ -46,9 +48,10 @@ class FakeSession:
         if endpoint == "channels":
             return fixture("channels_found" if params["forHandle"] == CHANNEL["handle"] else "channels_not_found")
         if endpoint == "playlistItems":
-            return fixture("playlist_page2" if params.get("pageToken") == "PAGE2" else "playlist_page1")
+            page = fixture("playlist_page2" if params.get("pageToken") == "PAGE2" else "playlist_page1")
+            return {**page, "items": [i for i in page["items"] if i["contentDetails"]["videoId"] not in self.deleted]}
         if endpoint == "videos":
-            wanted = params["id"].split(",")
+            wanted = set(params["id"].split(",")) - self.deleted - self.no_details
             return {"items": [v for v in fixture("videos")["items"] if v["id"] in wanted]}
         raise AssertionError(f"unexpected endpoint {endpoint}")
 
@@ -132,7 +135,7 @@ def test_ingest_pages_playlist_and_stores_videos(con):
     session.calls.clear()
 
     stats = ingest(con, yt, [{**CHANNEL, "max_videos": 4}])
-    assert stats == {"added": 4, "refreshed": 0, "failed_channels": []}
+    assert stats == {"added": 4, "refreshed": 0, "unavailable": 0, "failed_channels": []}
     assert session.endpoints() == ["playlistItems", "playlistItems", "videos"]
     assert session.calls[2][1]["id"] == "vid_1hour,vid_4min,vid_short,vid_live"
     rows = con.execute(
@@ -176,3 +179,29 @@ def test_cli_requires_api_key(monkeypatch):
     monkeypatch.delenv("YT_API_KEY", raising=False)
     with pytest.raises(SystemExit, match="YT_API_KEY is not set"):
         main(["ingest"])
+
+
+def test_added_counts_only_videos_actually_stored(con):
+    session = FakeSession()
+    yt, _ = make_yt(session)
+    resolve(con, yt, [CHANNEL])
+    session.no_details = {"vid_live"}
+    stats = ingest(con, yt, [CHANNEL])
+    assert (stats["added"], stats["unavailable"]) == (4, 1)
+
+
+def test_refresh_hides_deleted_videos_until_they_return(con):
+    session = FakeSession()
+    yt, _ = make_yt(session)
+    resolve(con, yt, [CHANNEL])
+    ingest(con, yt, [CHANNEL])
+    unavailable = "SELECT video_id FROM videos WHERE unavailable_since IS NOT NULL"
+
+    session.deleted = {"vid_old"}  # gone from the playlist too, so only the stored-id re-check finds it
+    stats = ingest(con, yt, [CHANNEL], refresh=True)
+    assert stats == {"added": 0, "refreshed": 4, "unavailable": 1, "failed_channels": []}
+    assert con.execute(unavailable).fetchall() == [("vid_old",)]
+
+    session.deleted = set()  # made public again
+    ingest(con, yt, [CHANNEL], refresh=True)
+    assert con.execute(unavailable).fetchall() == []
