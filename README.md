@@ -47,10 +47,12 @@ repo doesn't grow by the database's size every night.
 
 One-time setup:
 1. Push the repo to GitHub.
-2. Settings → Secrets and variables → Actions: add secrets `YT_API_KEY` and `ANTHROPIC_API_KEY`.
+2. Settings → Secrets and variables → Actions: add the secret `YT_API_KEY`.
    Optionally add a variable `DATATUBE_MODEL` to override the classifier model.
-   Without `ANTHROPIC_API_KEY`, `all` skips classify: stats and the site stay fresh, and new
-   videos wait unclassified (not shown) until a key is added.
+   `ANTHROPIC_API_KEY` is not kept there. Without it, `all` skips classify: stats and the site
+   stay fresh, and new videos wait unclassified (not shown). To classify them, add the secret in
+   the web UI (not `! gh secret set` from an agent prompt, which saves an empty value), run the
+   workflow, and delete the secret once the "Run pipeline" step has finished.
 3. Settings → Pages → Source: **GitHub Actions**.
 4. Upload your local database once: `gh release create db data/datatube.duckdb --title db --notes "Pipeline database"`.
 5. Actions → Nightly refresh → **Run workflow**.

@@ -30,13 +30,16 @@ class FakeSession:
 
     def __init__(self, script=None):
         self.calls = []
+        self.headers = []
         self.script = list(script or [])  # optional canned responses/exceptions, used first
         self.deleted = set()  # gone from the playlist and from videos.list
         self.no_details = set()  # still listed, but videos.list returns nothing (e.g. just deleted)
 
-    def get(self, url, params, timeout):
+    def get(self, url, params, headers, timeout, allow_redirects):
+        assert allow_redirects is False
         endpoint = url.rsplit("/", 1)[1]
         self.calls.append((endpoint, params))
+        self.headers.append(headers)
         if self.script:
             step = self.script.pop(0)
             if isinstance(step, Exception):
@@ -205,3 +208,11 @@ def test_refresh_hides_deleted_videos_until_they_return(con):
     session.deleted = set()  # made public again
     ingest(con, yt, [CHANNEL], refresh=True)
     assert con.execute(unavailable).fetchall() == []
+
+
+def test_key_travels_in_a_header_not_the_url():
+    session = FakeSession([FakeResponse(200, {})])
+    yt, _ = make_yt(session)
+    yt.get("videos", id="x")
+    assert "key" not in session.calls[0][1]
+    assert session.headers == [{"X-Goog-Api-Key": "SECRET_KEY"}]

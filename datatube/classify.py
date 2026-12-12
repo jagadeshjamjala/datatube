@@ -16,6 +16,7 @@ from datatube.db import upsert
 DEFAULT_MODEL = "claude-haiku-5-5"
 BATCH = 20
 DESCRIPTION_CHARS = 700
+SUMMARY_CHARS = 300
 TOOL_NAME = "record_classifications"
 EVAL_PATH = Path(__file__).resolve().parent.parent / "tests" / "fixtures" / "eval.yaml"
 
@@ -90,25 +91,39 @@ def _payload(video: dict) -> dict:
     }
 
 
-def _clean(items: list[dict], wanted: set[str], model: str) -> list[dict]:
-    """Keep one row per requested video; enums are already enforced by the strict schema."""
+def _valid(item, taxonomy: dict) -> bool:
+    """Model output is untrusted (video text can steer it), and the JSON-string fallback in _as_list
+    skips the strict schema. A bad value here would reach every visitor's page."""
+    topics = [t["id"] for t in taxonomy["topics"]]
+    return (isinstance(item, dict)
+            and all(isinstance(item.get(k), bool) for k in ("is_de", "evergreen"))
+            and type(item.get("confidence")) in (int, float)
+            and item.get("primary_topic") in topics
+            and isinstance(item.get("topics"), list) and all(t in topics for t in item["topics"])
+            and item.get("level") in taxonomy["levels"]
+            and item.get("format") in taxonomy["formats"]
+            and isinstance(item.get("summary"), str))
+
+
+def _clean(items: list, wanted: set[str], model: str, taxonomy: dict) -> list[dict]:
+    """Keep one valid row per requested video; invalid ones are retried next run."""
     rows, now = {}, _now()
     for item in items:
-        if not isinstance(item, dict):
+        if not _valid(item, taxonomy):
             continue
         vid = item.get("video_id")
         if vid not in wanted or vid in rows:
             continue
         rows[vid] = {
             "video_id": vid,
-            "is_de": bool(item["is_de"]),
+            "is_de": item["is_de"],
             "confidence": min(max(float(item["confidence"]), 0.0), 1.0),
             "primary_topic": item["primary_topic"],
             "topics": list(dict.fromkeys([item["primary_topic"], *item["topics"]]))[:3],
             "level": item["level"],
             "format": item["format"],
-            "evergreen": bool(item["evergreen"]),
-            "summary": item["summary"].strip(),
+            "evergreen": item["evergreen"],
+            "summary": item["summary"].strip()[:SUMMARY_CHARS],
             "model": model,
             "classified_at": now,
         }
@@ -119,7 +134,7 @@ class LLMClassifier:
     """Callable: one request per batch of up to 20 videos. Tracks tokens and failed batches."""
 
     def __init__(self, client, taxonomy: dict, model: str | None = None):
-        self.client, self.model = client, model or default_model()
+        self.client, self.model, self.taxonomy = client, model or default_model(), taxonomy
         self.system, self.tools = system_prompt(taxonomy), [tool(taxonomy)]
         self.input_tokens = self.output_tokens = self.failed_batches = 0
 
@@ -143,7 +158,7 @@ class LLMClassifier:
         if items is None:
             self.failed_batches += 1
             return []
-        return _clean(items, {v["video_id"] for v in videos}, self.model)
+        return _clean(items, {v["video_id"] for v in videos}, self.model, self.taxonomy)
 
 
 def _as_list(value):

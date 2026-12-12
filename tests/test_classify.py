@@ -174,3 +174,12 @@ def test_eval_set_labels_are_valid():
 def test_eval_runs_offline():
     result = clf.evaluate(clf.load_eval(), partial(clf.classify_offline, taxonomy=TAXONOMY))
     assert result["n"] == len(clf.load_eval()) and result["missing"] == 0
+
+
+def test_invalid_model_output_is_dropped(con):
+    upsert(con, "videos", [video(f"v{i}") for i in range(6)])
+    bad = [answer("v0", format=None), answer("v1", primary_topic="<script>"), answer("v2", topics="sql"),
+           answer("v3", summary=["x"]), answer("v4", is_de="yes"), answer("v5", summary="x" * 5000)]
+    fn = clf.LLMClassifier(FakeClient(lambda videos: json.dumps(bad)), TAXONOMY)  # string reply skips the schema
+    assert clf.classify(con, fn, min_duration=240) == 1
+    assert con.execute("SELECT video_id, length(summary) FROM classifications").fetchall() == [("v5", 300)]
