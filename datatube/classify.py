@@ -218,6 +218,7 @@ def pending_videos(con, min_duration: int, limit: int | None = None, redo_offlin
         LEFT JOIN channels c USING (channel_id)
         LEFT JOIN classifications k USING (video_id)
         WHERE (k.video_id IS NULL OR (? AND k.model = 'offline')) AND v.duration_seconds >= ?
+          AND v.unavailable_since IS NULL
         ORDER BY v.views DESC NULLS LAST, v.video_id
     """
     params = [redo_offline, min_duration]

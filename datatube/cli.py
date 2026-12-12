@@ -55,7 +55,8 @@ def run_ingest(args: argparse.Namespace) -> int:
     for failure in stats["failed_channels"]:
         print(f"  FAILED {failure}")
     total = con.execute("SELECT count(*) FROM videos").fetchone()[0]
-    print(f"added {stats['added']}, refreshed {stats['refreshed']}, {total} videos stored, units used: {yt.units}")
+    print(f"added {stats['added']}, refreshed {stats['refreshed']}, unavailable {stats['unavailable']}, "
+          f"{total} videos stored, units used: {yt.units}")
     return 0
 
 

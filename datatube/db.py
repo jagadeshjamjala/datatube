@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS videos (
 );
 -- Added after the first release; NULL means not fetched yet (ingest --refresh fills it).
 ALTER TABLE videos ADD COLUMN IF NOT EXISTS embeddable BOOLEAN;
+-- Set when YouTube stops returning the video (deleted or made private); NULL means available.
+ALTER TABLE videos ADD COLUMN IF NOT EXISTS unavailable_since TIMESTAMP;
 CREATE TABLE IF NOT EXISTS classifications (
     video_id      VARCHAR PRIMARY KEY,
     is_de         BOOLEAN,

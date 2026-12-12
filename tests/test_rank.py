@@ -79,3 +79,10 @@ def test_learning_paths_order_cap_and_formats():
         "sql": ["sql1"],
         "streaming": ["beg1", "beg2", "int1", "adv1", "adv2", "adv4"],  # beginner first; demo and 3rd-from-A skipped
     }  # career has only an interview, so no path at all
+
+
+def test_unavailable_videos_are_not_ranked(con):
+    upsert(con, "videos", [video("live")])
+    upsert(con, "videos", [{**video("deleted"), "unavailable_since": NOW}])  # upsert takes columns from row 0
+    upsert(con, "classifications", [label("live"), label("deleted")])
+    assert ids(con) == ["live"]

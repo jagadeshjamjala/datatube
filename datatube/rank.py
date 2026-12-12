@@ -24,7 +24,7 @@ SELECT v.video_id, v.title, v.published_at, v.duration_seconds, v.views, v.likes
 FROM videos v
 JOIN classifications k USING (video_id)
 LEFT JOIN channels c USING (channel_id)
-WHERE k.is_de AND k.confidence >= $min_conf AND v.duration_seconds >= $min_duration
+WHERE k.is_de AND k.confidence >= $min_conf AND v.duration_seconds >= $min_duration AND v.unavailable_since IS NULL
 ORDER BY score DESC, v.video_id
 """
 
