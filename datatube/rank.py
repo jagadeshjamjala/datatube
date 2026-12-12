@@ -10,9 +10,9 @@ CONFIDENCE_WEIGHT = 5.0  # times (1 - confidence)
 MIN_CONFIDENCE = 0.6
 
 SQL = """
-SELECT v.video_id, v.title, v.published_at, v.duration_seconds, v.views, v.likes, v.thumbnail_url, v.embeddable,
-       c.title AS channel, c.tier,
-       k.primary_topic, k.topics, k.level, k.format, k.evergreen, k.confidence, k.summary,
+SELECT v.video_id, v.title, v.published_at, v.duration_seconds, v.views, v.embeddable,
+       c.title AS channel,
+       k.primary_topic, k.topics, k.level, k.format, k.evergreen, k.summary,
          ln(1 + coalesce(v.views, 0))
        + $like_w * coalesce(v.likes, 0) / (coalesce(v.views, 0) + $prior)
        + CASE WHEN c.tier = 1 THEN $tier1 ELSE 0 END

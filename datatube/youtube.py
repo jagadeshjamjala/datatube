@@ -1,6 +1,7 @@
 """YouTube Data API v3: resolve channel handles and ingest their uploads.
 
 Only 1-unit endpoints are used (channels, playlistItems, videos); never search.list.
+The API key travels in the X-Goog-Api-Key header, never in a URL that errors, logs or proxies could record.
 """
 import re
 import time
@@ -39,10 +40,11 @@ class YouTube:
                 self.sleep(2 ** (attempt - 1))
             self.units += 1
             try:
-                resp = self.session.get(BASE_URL + endpoint, params={**params, "key": self.api_key}, timeout=30)
+                # No redirects: requests would forward the key header to whatever host a redirect names.
+                resp = self.session.get(BASE_URL + endpoint, params=params, headers={"X-Goog-Api-Key": self.api_key},
+                                        timeout=30, allow_redirects=False)
             except requests.RequestException as e:
-                # Not str(e): requests puts the full URL, including the API key, in its messages.
-                problem = type(e).__name__
+                problem = type(e).__name__  # type only: request details never reach the logs
                 continue
             if resp.status_code == 200:
                 return resp.json()
